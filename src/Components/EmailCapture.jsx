@@ -7,9 +7,11 @@ export default function EmailCapture({ onSubmit, initialName = "", initialEmail 
   // Entering an email is not consent to marketing emails.
   const agree = false;
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    if (saving) return;
 
     const trimmedName = name.trim();
     const trimmedEmail = email.trim().toLowerCase();
@@ -21,11 +23,18 @@ export default function EmailCapture({ onSubmit, initialName = "", initialEmail 
     }
 
     setError("");
-    onSubmit({
-      name: trimmedName,
-      email: trimmedEmail,
-      agreeToEmails: agree,
-    });
+    setSaving(true);
+    try {
+      await onSubmit({
+        name: trimmedName,
+        email: trimmedEmail,
+        agreeToEmails: agree,
+      });
+    } catch (err) {
+      setError("We could not save your email. Please try again.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -183,6 +192,8 @@ export default function EmailCapture({ onSubmit, initialName = "", initialEmail 
 
           <button
             type="submit"
+            disabled={saving}
+            aria-busy={saving}
             style={{
               width: "100%",
               background:
@@ -191,11 +202,12 @@ export default function EmailCapture({ onSubmit, initialName = "", initialEmail 
               borderRadius: "999px",
               padding: "0.7rem",
               fontWeight: 600,
-              cursor: "pointer",
+              cursor: saving ? "wait" : "pointer",
+              opacity: saving ? 0.65 : 1,
               marginTop: "0.4rem",
             }}
           >
-            {purpose === "start" ? "Continue to Current Plan" : "Show My Results"}
+            {saving ? "Saving your email…" : purpose === "start" ? "Continue to Current Plan" : "Show My Results"}
           </button>
         </form>
       </div>
