@@ -149,15 +149,13 @@ async function saveLeadToBackend(profile, referralInfo, plan, hasCompletedAssess
     });
 
     if (res.ok) {
-      console.log("[RealYou] Lead captured via Edge Function.");
-      return;
+      const data = await res.json();
+      if (data?.ok === true) return;
+      throw new Error("Lead capture was not confirmed.");
     }
 
     // ✅ Treat duplicates as success
-    if (res.status === 409) {
-      console.log("[RealYou] Lead already exists (Edge). Treating as success.");
-      return;
-    }
+    if (res.status === 409 && (await res.clone().json().catch(() => null))?.code === "23505") return;
 
     const text = await res.text();
     console.warn("[RealYou] Edge lead-capture failed:", res.status, text);
@@ -167,8 +165,7 @@ async function saveLeadToBackend(profile, referralInfo, plan, hasCompletedAssess
 
   // 2) Optional fallback to Supabase REST (only works if your RLS/policies allow)
   if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
-    console.warn("[RealYou] Supabase keys missing; skipping fallback lead capture.");
-    return;
+    throw new Error("Email storage is unavailable. Please try again.");
   }
 
   try {
@@ -189,16 +186,14 @@ async function saveLeadToBackend(profile, referralInfo, plan, hasCompletedAssess
     }
 
     // ✅ Treat duplicates as success
-    if (res.status === 409) {
-      console.log("[RealYou] Lead already exists (Supabase). Treating as success.");
-      return;
-    }
+    if (res.status === 409 && (await res.clone().json().catch(() => null))?.code === "23505") return;
 
     const text = await res.text();
     console.warn("[RealYou] Supabase lead insert failed:", res.status, text);
   } catch (err) {
     console.error("[RealYou] Supabase lead insert error:", err);
   }
+  throw new Error("We could not save your email. Please try again.");
 }
 
 function getInitialPlan() {
@@ -536,10 +531,18 @@ function App() {
     window.location.href = url;
   }
 
-  function handleModeSelect(selectedMode) {
+  async function handleModeSelect(selectedMode) {
     // Never start an assessment without a recoverable contact address.
     const email = String(userProfile?.email || "").trim().toLowerCase();
     if (!hasEmailCaptureCompleted || !/^\S+@\S+\.\S+$/.test(email)) {
+      setStage("emailStart");
+      return;
+    }
+    // Also retry contacts cached by older versions of the app.
+    try {
+      await saveLeadToBackend({ ...userProfile, email }, referralInfo, plan, false);
+    } catch (error) {
+      alert("We could not save your email. Please try again.");
       setStage("emailStart");
       return;
     }
@@ -676,6 +679,7 @@ function App() {
       agreeToEmails: !!agreeToEmails,
     };
 
+    await saveLeadToBackend(profile, referralInfo, plan, hasCompletedAssessment);
     setUserProfile(profile);
     setHasEmailCaptureCompleted(true);
 
@@ -684,11 +688,6 @@ function App() {
     } catch (e) {
       console.error("Failed to cache profile", e);
     }
-
-    // 1) Capture lead (Edge first, fallback second)
-    saveLeadToBackend(profile, referralInfo, plan, hasCompletedAssessment).catch((err) => {
-      console.error("[RealYou] Lead capture failed:", err);
-    });
 
     // ✅ 2) Save email-based snapshot via Edge Function
     if (results && profile.email) {
@@ -772,7 +771,7 @@ function App() {
     }
   }
 
-  function handleStartEmailCaptureSubmit({ name, email, agreeToEmails }) {
+  async function handleStartEmailCaptureSubmit({ name, email, agreeToEmails }) {
     const normalizedEmail = String(email || "").trim().toLowerCase();
     if (!/^\S+@\S+\.\S+$/.test(normalizedEmail)) return;
 
@@ -790,6 +789,7 @@ function App() {
       email: normalizedEmail,
       agreeToEmails: !!agreeToEmails,
     };
+    await saveLeadToBackend(profile, referralInfo, plan, false);
     setUserProfile(profile);
     setHasEmailCaptureCompleted(true);
     localStorage.setItem("pp_userProfile", JSON.stringify(profile));
